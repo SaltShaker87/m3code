@@ -6,13 +6,19 @@ import { InferenceServerId } from "./inference.ts";
 export const LocalEngineKind = Schema.Literals([
   "ollama",
   "llama-cpp",
+  "strata",
+  "basalt",
   "mlx",
   "lm-studio",
   "vllm",
   "sglang",
+  "tensorfold",
   "omega",
 ]);
 export type LocalEngineKind = typeof LocalEngineKind.Type;
+
+export const LocalEngineGpuVendor = Schema.Literals(["nvidia", "amd", "intel", "apple", "unknown"]);
+export type LocalEngineGpuVendor = typeof LocalEngineGpuVendor.Type;
 
 export const LocalEngineKvCacheQuant = Schema.Literals(["f16", "q8_0", "q4_0", "fp8", "auto"]);
 export type LocalEngineKvCacheQuant = typeof LocalEngineKvCacheQuant.Type;
@@ -55,13 +61,55 @@ export const LocalEngineModel = Schema.Struct({
 export type LocalEngineModel = typeof LocalEngineModel.Type;
 
 export const LocalEngineCapabilities = Schema.Struct({
+  canInstall: Schema.Boolean,
   canStartStop: Schema.Boolean,
   canUpdate: Schema.Boolean,
+  canCheckUpdates: Schema.Boolean,
   canPullModels: Schema.Boolean,
   canLoadUnload: Schema.Boolean,
   canDeleteModels: Schema.Boolean,
 });
 export type LocalEngineCapabilities = typeof LocalEngineCapabilities.Type;
+
+export const LocalEngineCompatibility = Schema.Struct({
+  supported: Schema.Boolean,
+  reason: Schema.optional(TrimmedNonEmptyString),
+  platforms: Schema.Array(TrimmedNonEmptyString),
+  hardwareRequirement: Schema.optional(TrimmedNonEmptyString),
+});
+export type LocalEngineCompatibility = typeof LocalEngineCompatibility.Type;
+
+export const LocalEngineUpdateStatus = Schema.Struct({
+  checkedAt: IsoDateTime,
+  currentVersion: Schema.optional(TrimmedNonEmptyString),
+  latestVersion: Schema.optional(TrimmedNonEmptyString),
+  updateAvailable: Schema.Boolean,
+  releaseUrl: Schema.optional(TrimmedNonEmptyString),
+  error: Schema.optional(TrimmedNonEmptyString),
+});
+export type LocalEngineUpdateStatus = typeof LocalEngineUpdateStatus.Type;
+
+export const LocalEngineInstallPhase = Schema.Literals([
+  "idle",
+  "running",
+  "installed",
+  "cancelled",
+  "failed",
+]);
+export type LocalEngineInstallPhase = typeof LocalEngineInstallPhase.Type;
+
+export const LocalEngineInstallState = Schema.Struct({
+  kind: LocalEngineKind,
+  phase: LocalEngineInstallPhase,
+  operation: Schema.optional(TrimmedNonEmptyString),
+  percent: Schema.optional(Schema.Number),
+  logs: Schema.Array(Schema.String),
+  startedAt: Schema.optional(IsoDateTime),
+  finishedAt: Schema.optional(IsoDateTime),
+  message: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type LocalEngineInstallState = typeof LocalEngineInstallState.Type;
 
 export const LocalEngineStatus = Schema.Struct({
   kind: LocalEngineKind,
@@ -73,6 +121,9 @@ export const LocalEngineStatus = Schema.Struct({
   binaryPath: Schema.optional(TrimmedNonEmptyString),
   version: Schema.optional(TrimmedNonEmptyString),
   installHint: Schema.optional(TrimmedNonEmptyString),
+  compatibility: LocalEngineCompatibility,
+  updateStatus: Schema.optional(LocalEngineUpdateStatus),
+  installState: Schema.optional(LocalEngineInstallState),
   running: Schema.Boolean,
   managedByServer: Schema.Boolean,
   pid: Schema.optional(NonNegativeInt),
@@ -94,6 +145,8 @@ export const LocalHostHardware = Schema.Struct({
   totalMemoryBytes: NonNegativeInt,
   freeMemoryBytes: NonNegativeInt,
   gpuName: Schema.optional(TrimmedNonEmptyString),
+  gpuVendor: Schema.optional(LocalEngineGpuVendor),
+  cudaComputeCapability: Schema.optional(TrimmedNonEmptyString),
   vramTotalBytes: Schema.optional(NonNegativeInt),
   vramUsedBytes: Schema.optional(NonNegativeInt),
   unifiedMemory: Schema.Boolean,
@@ -184,6 +237,44 @@ export const LocalEngineGetLogsResult = Schema.Struct({
   lines: Schema.Array(Schema.String),
 });
 export type LocalEngineGetLogsResult = typeof LocalEngineGetLogsResult.Type;
+
+export const LocalEngineInstallStartInput = Schema.Struct({
+  kind: LocalEngineKind,
+});
+export type LocalEngineInstallStartInput = typeof LocalEngineInstallStartInput.Type;
+
+export const LocalEngineInstallCancelInput = Schema.Struct({
+  kind: LocalEngineKind,
+});
+export type LocalEngineInstallCancelInput = typeof LocalEngineInstallCancelInput.Type;
+
+export const LocalEngineInstallSubscribeInput = Schema.Struct({
+  kind: Schema.optional(LocalEngineKind),
+});
+export type LocalEngineInstallSubscribeInput = typeof LocalEngineInstallSubscribeInput.Type;
+
+export const LocalEngineInstallSnapshot = Schema.Struct({
+  states: Schema.Array(LocalEngineInstallState),
+});
+export type LocalEngineInstallSnapshot = typeof LocalEngineInstallSnapshot.Type;
+
+export const LocalEngineCheckUpdatesInput = Schema.Struct({
+  kind: Schema.optional(LocalEngineKind),
+  force: Schema.optional(Schema.Boolean),
+});
+export type LocalEngineCheckUpdatesInput = typeof LocalEngineCheckUpdatesInput.Type;
+
+export const LocalEngineUpdateCheckEntry = Schema.Struct({
+  kind: LocalEngineKind,
+  status: LocalEngineUpdateStatus,
+});
+export type LocalEngineUpdateCheckEntry = typeof LocalEngineUpdateCheckEntry.Type;
+
+export const LocalEngineCheckUpdatesResult = Schema.Struct({
+  updates: Schema.Array(LocalEngineUpdateCheckEntry),
+  checkedAt: IsoDateTime,
+});
+export type LocalEngineCheckUpdatesResult = typeof LocalEngineCheckUpdatesResult.Type;
 
 export class LocalEngineError extends Schema.TaggedError<LocalEngineError>()("LocalEngineError", {
   message: Schema.String,

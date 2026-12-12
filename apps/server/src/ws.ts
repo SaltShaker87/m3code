@@ -2504,6 +2504,11 @@ export const layerWsRpc = (
         [WS_METHODS.localEnginesList]: (input) => localEngineManager.list(input),
         [WS_METHODS.localEnginesControl]: (input) => localEngineManager.control(input),
         [WS_METHODS.localEnginesUpdate]: (input) => localEngineManager.update(input),
+        [WS_METHODS.localEnginesCheckUpdates]: (input) => localEngineManager.checkUpdates(input),
+        [WS_METHODS.localEnginesInstallStart]: (input) => localEngineManager.installStart(input),
+        [WS_METHODS.localEnginesInstallCancel]: (input) => localEngineManager.installCancel(input),
+        [WS_METHODS.localEnginesInstallSubscribe]: (input) =>
+          localEngineManager.installSubscribe(input),
         [WS_METHODS.localEnginesManageModel]: (input) => localEngineManager.manageModel(input),
         [WS_METHODS.localEnginesSaveConfig]: (input) => localEngineManager.saveConfig(input),
         [WS_METHODS.localEnginesGetLogs]: (input) => localEngineManager.getLogs(input),

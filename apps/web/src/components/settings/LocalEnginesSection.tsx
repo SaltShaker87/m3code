@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  LocalEngineInstallState,
   LocalEngineKind,
   LocalEngineKvCacheQuant,
   LocalEngineLaunchConfig,
@@ -8,7 +9,7 @@ import type {
   LocalHostHardware,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Plural, T, useGT, Var } from "gt-react";
+import { Plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpCircleIcon,
   CpuIcon,
@@ -20,9 +21,12 @@ import {
   SquareIcon,
   TerminalIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -76,6 +80,16 @@ function HardwareSummaryBar({ hardware }: { readonly hardware: LocalHostHardware
         <span className="font-medium text-foreground">
           {hardware.gpuName ?? hardware.cpuModel ?? `${hardware.platform} (${hardware.arch})`}
         </span>
+        {hardware.cudaComputeCapability ? (
+          <>
+            <span>·</span>
+            <span>
+              <T>
+                CUDA CC <Var>{hardware.cudaComputeCapability}</Var>
+              </T>
+            </span>
+          </>
+        ) : null}
         <span>·</span>
         <span>
           <T>
@@ -139,9 +153,18 @@ export function LocalEnginesSection({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const envSettings = useEnvironmentSettings(environmentId);
+  const updateEnvSettings = useUpdateEnvironmentSettings(environmentId);
   const canList = useAtomValue(serverEnvironment.listLocalEngines.permissionAtom(environmentId));
   const canControl = useAtomValue(
     serverEnvironment.controlLocalEngine.permissionAtom(environmentId),
+  );
+  const canInstall = useAtomValue(
+    serverEnvironment.startLocalEngineInstall.permissionAtom(environmentId),
+  );
+  const canCheckUpdates = useAtomValue(
+    serverEnvironment.checkLocalEngineUpdates.permissionAtom(environmentId),
   );
   const listEngines = useAtomCommand(serverEnvironment.listLocalEngines, {
     label: "list local model engines",
@@ -151,6 +174,15 @@ export function LocalEnginesSection({
   });
   const updateEngine = useAtomCommand(serverEnvironment.updateLocalEngine, {
     label: "update local model engine",
+  });
+  const checkEngineUpdates = useAtomCommand(serverEnvironment.checkLocalEngineUpdates, {
+    label: "check local engine updates",
+  });
+  const startEngineInstall = useAtomCommand(serverEnvironment.startLocalEngineInstall, {
+    label: "install local model engine",
+  });
+  const cancelEngineInstall = useAtomCommand(serverEnvironment.cancelLocalEngineInstall, {
+    label: "cancel local engine install",
   });
   const manageModel = useAtomCommand(serverEnvironment.manageLocalEngineModel, {
     label: "manage local engine model",
@@ -162,8 +194,18 @@ export function LocalEnginesSection({
     label: "fetch local engine logs",
   });
 
+  const installQuery = useEnvironmentQuery(
+    serverEnvironment.localEngineInstallState({ environmentId, input: {} }),
+    messages,
+  );
+  const installStateByKind = new Map<LocalEngineKind, LocalEngineInstallState>();
+  for (const state of installQuery.data?.states ?? []) {
+    installStateByKind.set(state.kind, state);
+  }
+
   const [data, setData] = useState<LocalEnginesListResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busyKind, setBusyKind] = useState<LocalEngineKind | null>(null);
   const [notice, setNotice] = useState<{
     readonly tone: "info" | "error";
@@ -175,6 +217,7 @@ export function LocalEnginesSection({
     readonly engine: LocalEngineStatus;
     readonly lines: ReadonlyArray<string>;
   } | null>(null);
+  const completedInstallsRef = useRef<Set<string>>(new Set());
 
   const refresh = async (fresh = false) => {
     if (!canList) return;
@@ -263,37 +306,149 @@ export function LocalEnginesSection({
     setBusyKind(null);
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes engine status once an async install transitions to installed
+  useEffect(() => {
+    const states = installQuery.data?.states ?? [];
+    let shouldRefresh = false;
+    for (const state of states) {
+      if (state.phase === "installed" && state.finishedAt) {
+        const key = `${state.kind}:${state.finishedAt}`;
+        if (!completedInstallsRef.current.has(key)) {
+          completedInstallsRef.current.add(key);
+          shouldRefresh = true;
+        }
+      }
+    }
+    if (shouldRefresh && canList) {
+      void listEngines({ environmentId, input: { fresh: true } }).then((result) => {
+        if (result._tag === "Success") {
+          setData(result.value);
+        }
+      });
+    }
+  }, [canList, environmentId, installQuery.data, listEngines]);
+
+  const handleInstall = async (kind: LocalEngineKind) => {
+    if (!canInstall) return;
+    setNotice(null);
+    const result = await startEngineInstall({ environmentId, input: { kind } });
+    if (result._tag === "Failure") {
+      setNotice({
+        tone: "error",
+        text: formatCommandError(result, gt("Failed to start installation for {kind}.", { kind })),
+      });
+    }
+  };
+
+  const handleCancelInstall = async (kind: LocalEngineKind) => {
+    if (!canInstall) return;
+    const result = await cancelEngineInstall({ environmentId, input: { kind } });
+    if (result._tag === "Failure") {
+      setNotice({
+        tone: "error",
+        text: formatCommandError(result, gt("Failed to cancel installation for {kind}.", { kind })),
+      });
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    if (!canCheckUpdates) return;
+    setCheckingUpdates(true);
+    setNotice(null);
+    const result = await checkEngineUpdates({ environmentId, input: { force: true } });
+    if (result._tag === "Success") {
+      const available = result.value.updates.filter((u) => u.status.updateAvailable).length;
+      const checked = result.value.updates.length;
+      setNotice({
+        tone: "info",
+        text:
+          checked === 0
+            ? gt("No installed engines support automatic update checks.")
+            : available > 0
+              ? gt("Found updates for {count} installed engine(s).", { count: available })
+              : gt("All {count} checked engine(s) are up to date.", { count: checked }),
+      });
+      await refresh(false);
+    } else {
+      setNotice({
+        tone: "error",
+        text: formatCommandError(result, gt("Failed to check for engine updates.")),
+      });
+    }
+    setCheckingUpdates(false);
+  };
+
   const handleOpenLogs = async (engine: LocalEngineStatus) => {
+    const installLogs =
+      installStateByKind.get(engine.kind)?.logs ?? engine.installState?.logs ?? [];
     const result = await getLogs({ environmentId, input: { kind: engine.kind, limit: 200 } });
+    const runtimeLogs = result._tag === "Success" ? result.value.lines : engine.recentLogs;
     setLogsEngine({
       engine,
-      lines: result._tag === "Success" ? result.value.lines : engine.recentLogs,
+      lines: runtimeLogs.length > 0 ? runtimeLogs : installLogs,
     });
   };
 
   const sortedEngines = [...(data?.engines ?? [])].toSorted((a, b) => {
     if (a.running !== b.running) return a.running ? -1 : 1;
     if (a.installed !== b.installed) return a.installed ? -1 : 1;
+    if (a.compatibility.supported !== b.compatibility.supported) {
+      return a.compatibility.supported ? -1 : 1;
+    }
+    if (a.capabilities.canInstall !== b.capabilities.canInstall) {
+      return a.capabilities.canInstall ? -1 : 1;
+    }
     return 0;
   });
 
   const editable = !readOnly && canControl;
+  const autoCheckUpdates = envSettings.enableLocalEngineUpdateChecks;
 
   return (
     <>
       <SettingsSection
         title={gt("Local Model Engines")}
         headerAction={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={loading || !canList}
-            aria-busy={loading}
-            onClick={() => void refresh(true)}
-          >
-            <RefreshIcon refreshing={loading} />
-            {loading ? <T>Scanning</T> : <T>Refresh</T>}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!readOnly ? (
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Switch
+                  checked={autoCheckUpdates}
+                  onCheckedChange={(checked) => {
+                    void updateEnvSettings({
+                      enableLocalEngineUpdateChecks: Boolean(checked),
+                    });
+                  }}
+                  aria-label={gt("Periodic local engine update checks")}
+                />
+                <span>
+                  <T>Auto update checks</T>
+                </span>
+              </label>
+            ) : null}
+            {editable && canCheckUpdates ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={checkingUpdates || loading}
+                aria-busy={checkingUpdates}
+                onClick={() => void handleCheckUpdates()}
+              >
+                <ArrowUpCircleIcon className="size-3" aria-hidden />
+                {checkingUpdates ? <T>Checking</T> : <T>Check updates</T>}
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={loading || !canList}
+              aria-busy={loading}
+              onClick={() => void refresh(true)}
+            >
+              <RefreshIcon refreshing={loading} />
+              {loading ? <T>Scanning</T> : <T>Refresh</T>}
+            </Button>
+          </div>
         }
       >
         {data?.hardware ? <HardwareSummaryBar hardware={data.hardware} /> : null}
@@ -315,12 +470,18 @@ export function LocalEnginesSection({
               loading ? gt("Scanning local model engines...") : gt("No local engine data yet.")
             }
             description={gt(
-              "Click Refresh to detect Ollama, llama.cpp, MLX, LM Studio, vLLM, SGLang, and Omega on this environment.",
+              "Click Refresh to detect local inference engines and hardware compatibility on this environment.",
             )}
           />
         ) : (
           sortedEngines.map((engine) => {
             const busy = busyKind === engine.kind;
+            const liveInstall = installStateByKind.get(engine.kind) ?? engine.installState;
+            const isInstalling = liveInstall?.phase === "running";
+            const lastInstallLog =
+              liveInstall && liveInstall.logs.length > 0
+                ? liveInstall.logs[liveInstall.logs.length - 1]
+                : undefined;
             return (
               <SettingsRow
                 key={engine.kind}
@@ -335,6 +496,14 @@ export function LocalEnginesSection({
                       <Badge variant="outline" size="sm">
                         <T>Installed</T>
                       </Badge>
+                    ) : isInstalling ? (
+                      <Badge variant="secondary" size="sm">
+                        <T>Installing</T>
+                      </Badge>
+                    ) : !engine.compatibility.supported ? (
+                      <Badge variant="outline" size="sm">
+                        <T>Unsupported</T>
+                      </Badge>
                     ) : (
                       <Badge variant="secondary" size="sm">
                         <T>Not installed</T>
@@ -343,6 +512,13 @@ export function LocalEnginesSection({
                     {engine.version ? (
                       <Badge variant="outline" size="sm">
                         {`v${engine.version}`}
+                      </Badge>
+                    ) : null}
+                    {engine.updateStatus?.updateAvailable && engine.updateStatus.latestVersion ? (
+                      <Badge variant="warning" size="sm">
+                        <T>
+                          Update v<Var>{engine.updateStatus.latestVersion}</Var>
+                        </T>
                       </Badge>
                     ) : null}
                     {engine.registeredServerId ? (
@@ -355,6 +531,40 @@ export function LocalEnginesSection({
                 description={
                   <span className="flex flex-col gap-1">
                     <span>{engine.description}</span>
+                    {!engine.compatibility.supported && engine.compatibility.reason ? (
+                      <span className="text-2xs text-muted-foreground">
+                        {engine.compatibility.reason}
+                      </span>
+                    ) : null}
+                    {isInstalling && liveInstall ? (
+                      <span className="flex flex-col gap-1 rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-2xs">
+                        <span className="flex items-center justify-between gap-2 text-foreground">
+                          <span className="truncate">
+                            {liveInstall.operation ?? gt("Installing...")}
+                          </span>
+                          {liveInstall.percent !== undefined ? (
+                            <span className="shrink-0 font-mono text-muted-foreground">
+                              {`${Math.round(liveInstall.percent)}%`}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                          <span
+                            className="block h-full bg-primary transition-all"
+                            style={{ width: `${Math.max(8, liveInstall.percent ?? 15)}%` }}
+                          />
+                        </span>
+                        {lastInstallLog ? (
+                          <span className="truncate font-mono text-muted-foreground">
+                            {lastInstallLog}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : liveInstall?.phase === "failed" && liveInstall.error ? (
+                      <span className="text-2xs text-destructive">{liveInstall.error}</span>
+                    ) : liveInstall?.phase === "cancelled" && liveInstall.message ? (
+                      <span className="text-2xs text-muted-foreground">{liveInstall.message}</span>
+                    ) : null}
                     {engine.installed ? (
                       <span className="font-mono text-2xs text-muted-foreground">
                         {engine.baseUrl}
@@ -367,7 +577,7 @@ export function LocalEnginesSection({
                           ? ` · ${gt("{size}K ctx", { size: Math.round(engine.launchConfig.contextLength / 1024) })}`
                           : ""}
                       </span>
-                    ) : engine.installHint ? (
+                    ) : engine.compatibility.supported && engine.installHint ? (
                       <span className="font-mono text-2xs text-muted-foreground">
                         <T>
                           Install: <Var>{engine.installHint}</Var>
@@ -390,7 +600,7 @@ export function LocalEnginesSection({
                               variant="outline"
                               disabled={busy}
                               onClick={() => void handleControl(engine.kind, "restart")}
-                              title={gt("Restart engine")}
+                              aria-label={gt("Restart engine")}
                             >
                               <RotateCwIcon className="size-3" aria-hidden />
                               <T>Restart</T>
@@ -400,7 +610,7 @@ export function LocalEnginesSection({
                               variant="outline"
                               disabled={busy}
                               onClick={() => void handleControl(engine.kind, "stop")}
-                              title={gt("Stop engine")}
+                              aria-label={gt("Stop engine")}
                             >
                               <SquareIcon className="size-3" aria-hidden />
                               <T>Stop</T>
@@ -412,7 +622,7 @@ export function LocalEnginesSection({
                             variant="default"
                             disabled={busy}
                             onClick={() => void handleControl(engine.kind, "start")}
-                            title={gt("Start engine")}
+                            aria-label={gt("Start engine")}
                           >
                             <PlayIcon className="size-3" aria-hidden />
                             <T>Start</T>
@@ -444,29 +654,78 @@ export function LocalEnginesSection({
                       {editable && engine.capabilities.canUpdate ? (
                         <Button
                           size="xs"
-                          variant="ghost-muted"
+                          variant={engine.updateStatus?.updateAvailable ? "outline" : "ghost-muted"}
                           disabled={busy}
                           onClick={() => void handleUpdate(engine.kind)}
-                          title={gt("Check & run engine update")}
+                          aria-label={gt("Update engine")}
                         >
                           <ArrowUpCircleIcon className="size-3" aria-hidden />
                           <T>Update</T>
                         </Button>
                       ) : null}
-                      {engine.managedByServer || engine.recentLogs.length > 0 ? (
+                      {engine.managedByServer ||
+                      engine.recentLogs.length > 0 ||
+                      (liveInstall?.logs.length ?? 0) > 0 ? (
                         <Button
                           size="xs"
                           variant="ghost-muted"
                           disabled={busy}
                           onClick={() => void handleOpenLogs(engine)}
-                          title={gt("View engine logs")}
+                          aria-label={gt("View engine logs")}
                         >
                           <TerminalIcon className="size-3" aria-hidden />
                           <T>Logs</T>
                         </Button>
                       ) : null}
                     </div>
-                  ) : null
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {isInstalling ? (
+                        <>
+                          {editable && canInstall ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => void handleCancelInstall(engine.kind)}
+                            >
+                              <XIcon className="size-3" aria-hidden />
+                              <T>Cancel</T>
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            onClick={() => void handleOpenLogs(engine)}
+                          >
+                            <TerminalIcon className="size-3" aria-hidden />
+                            <T>Logs</T>
+                          </Button>
+                        </>
+                      ) : editable &&
+                        canInstall &&
+                        engine.capabilities.canInstall &&
+                        engine.compatibility.supported ? (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          disabled={busy}
+                          onClick={() => void handleInstall(engine.kind)}
+                        >
+                          <DownloadIcon className="size-3" aria-hidden />
+                          <T>Install</T>
+                        </Button>
+                      ) : (liveInstall?.logs.length ?? 0) > 0 ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          onClick={() => void handleOpenLogs(engine)}
+                        >
+                          <TerminalIcon className="size-3" aria-hidden />
+                          <T>Logs</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  )
                 }
               />
             );
