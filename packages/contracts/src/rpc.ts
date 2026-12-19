@@ -11,11 +11,18 @@ import {
   InferenceUsageWindow,
 } from "./inference.ts";
 import {
+  LocalEngineCheckUpdatesInput,
+  LocalEngineCheckUpdatesResult,
   LocalEngineControlInput,
   LocalEngineControlResult,
   LocalEngineError,
   LocalEngineGetLogsInput,
   LocalEngineGetLogsResult,
+  LocalEngineInstallCancelInput,
+  LocalEngineInstallSnapshot,
+  LocalEngineInstallStartInput,
+  LocalEngineInstallState,
+  LocalEngineInstallSubscribeInput,
   LocalEngineManageModelInput,
   LocalEngineManageModelResult,
   LocalEngineSaveConfigInput,
@@ -617,6 +624,10 @@ export const WS_METHODS = {
   localEnginesList: "localEngines.list",
   localEnginesControl: "localEngines.control",
   localEnginesUpdate: "localEngines.update",
+  localEnginesCheckUpdates: "localEngines.checkUpdates",
+  localEnginesInstallStart: "localEngines.install.start",
+  localEnginesInstallCancel: "localEngines.install.cancel",
+  localEnginesInstallSubscribe: "localEngines.install.subscribe",
   localEnginesManageModel: "localEngines.manageModel",
   localEnginesSaveConfig: "localEngines.saveConfig",
   localEnginesGetLogs: "localEngines.getLogs",
@@ -850,6 +861,31 @@ const WsLocalEnginesUpdateRpc = Rpc.make(WS_METHODS.localEnginesUpdate, {
   payload: LocalEngineUpdateInput,
   success: LocalEngineUpdateResult,
   error: Schema.Union([LocalEngineError, EnvironmentAuthorizationError]),
+});
+
+const WsLocalEnginesCheckUpdatesRpc = Rpc.make(WS_METHODS.localEnginesCheckUpdates, {
+  payload: LocalEngineCheckUpdatesInput,
+  success: LocalEngineCheckUpdatesResult,
+  error: Schema.Union([LocalEngineError, EnvironmentAuthorizationError]),
+});
+
+const WsLocalEnginesInstallStartRpc = Rpc.make(WS_METHODS.localEnginesInstallStart, {
+  payload: LocalEngineInstallStartInput,
+  success: LocalEngineInstallState,
+  error: Schema.Union([LocalEngineError, EnvironmentAuthorizationError]),
+});
+
+const WsLocalEnginesInstallCancelRpc = Rpc.make(WS_METHODS.localEnginesInstallCancel, {
+  payload: LocalEngineInstallCancelInput,
+  success: LocalEngineInstallState,
+  error: Schema.Union([LocalEngineError, EnvironmentAuthorizationError]),
+});
+
+const WsLocalEnginesInstallSubscribeRpc = Rpc.make(WS_METHODS.localEnginesInstallSubscribe, {
+  payload: LocalEngineInstallSubscribeInput,
+  success: LocalEngineInstallSnapshot,
+  error: Schema.Union([LocalEngineError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsLocalEnginesManageModelRpc = Rpc.make(WS_METHODS.localEnginesManageModel, {
@@ -2577,6 +2613,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsLocalEnginesListRpc,
   WsLocalEnginesControlRpc,
   WsLocalEnginesUpdateRpc,
+  WsLocalEnginesCheckUpdatesRpc,
+  WsLocalEnginesInstallStartRpc,
+  WsLocalEnginesInstallCancelRpc,
+  WsLocalEnginesInstallSubscribeRpc,
   WsLocalEnginesManageModelRpc,
   WsLocalEnginesSaveConfigRpc,
   WsLocalEnginesGetLogsRpc,

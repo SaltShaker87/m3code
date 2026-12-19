@@ -1889,6 +1889,36 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.kind]),
       },
     }),
+    checkLocalEngineUpdates: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:local-engines:check-updates",
+      tag: WS_METHODS.localEnginesCheckUpdates,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.kind ?? "all", input.force ?? false]),
+      },
+    }),
+    startLocalEngineInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:local-engines:install-start",
+      tag: WS_METHODS.localEnginesInstallStart,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.kind]),
+      },
+    }),
+    cancelLocalEngineInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:local-engines:install-cancel",
+      tag: WS_METHODS.localEnginesInstallCancel,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.kind]),
+      },
+    }),
+    localEngineInstallState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:local-engines:install-state",
+      tag: WS_METHODS.localEnginesInstallSubscribe,
+      idleTtlMs: 0,
+    }),
     manageLocalEngineModel: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:local-engines:manage-model",
       tag: WS_METHODS.localEnginesManageModel,
